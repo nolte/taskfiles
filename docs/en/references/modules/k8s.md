@@ -40,15 +40,18 @@ apply across every module.
    registered one.
 3. `helm repo update`: refreshes the local index.
 4. `helm template argocd argo/argo-cd {{.ARGOCD_EXTRA_ARGS}} --namespace=argocd
-   | kubectl --timeout={{.KUBECTL_TIMEOUT}} apply -n argocd -f -`: renders
-   the chart and applies it.
+   | kubectl --timeout={{.KUBECTL_TIMEOUT}} apply --server-side --force-conflicts -n argocd -f -`:
+   renders the chart and applies it with server-side apply. Client-side
+   apply fails on the `applicationsets.argoproj.io` CRD, whose
+   `last-applied-configuration` annotation exceeds the 256 KiB limit.
+   `--force-conflicts` takes over fields owned by an earlier client-side install.
 
 ## Variables
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `ARGOCD_EXTRA_ARGS` | `""` | Extra arguments passed to `helm template argocd argo/argo-cd` (for example `--set global.image.tag=v2.10.0`). |
-| `KUBECTL_TIMEOUT` | `120s` | Timeout for the `kubectl apply` step. |
+| `KUBECTL_TIMEOUT` | `240s` | Timeout for the `kubectl apply` step. |
 
 ## Example
 
@@ -73,7 +76,7 @@ consumer's working directory.
 
 - **`kubectl apply` times out.** Increase `KUBECTL_TIMEOUT`. Slower
   clusters and larger ArgoCD installs need more headroom than the default
-  `120s`.
+  `240s`.
 - **`helm repo add` fails on a re-run.** The helm client exits non-zero
   when the `argo` repository is already registered under a different
   address. Remove the conflicting entry with `helm repo remove argo` and
