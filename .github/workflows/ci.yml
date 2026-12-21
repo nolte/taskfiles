@@ -24,7 +24,7 @@ jobs:
     name: task test
     # Versioned label, not ubuntu-latest: the self-test depends on the image's
     # git and bash (nolte/claude-shared:spec/project/continuous-integration/ §C, no floating refs).
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     steps:
       - name: Check out the repository
@@ -40,7 +40,7 @@ jobs:
       - name: Set up Task
         uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e # v2.2.0
         with:
-          version: 3.52.0
+          version: 3.55.0
 
       # Same target a contributor runs locally (nolte/claude-shared:spec/project/taskfile/ §Local and CI parity).
       - name: Run the self-tests
