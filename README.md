@@ -13,7 +13,7 @@ A curated collection of reusable [Taskfile](https://github.com/go-task/task) inc
 | [kind](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-kind.yaml) | `start`, `destroy`, `recreate` | `KIND_CREATE_EXTRA_ARGS` |
 | [pre-commit](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-pre-commit.yaml) | `install`, `start` | `PYTHON_VENVS_BASEDIR` |
 | [k8s](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-k8s.yaml) | `bootstrap`, `install-argocd` | `ARGOCD_EXTRA_ARGS`, `KUBECTL_TIMEOUT` |
-| [worktree](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-worktree.yaml) | `add`, `remove`, `list`, `root` | `WORKTREE_BASE_REF`, `WORKTREE_ALLOWED_PREFIXES`, `WORKTREE_ROOT_DEFAULT` |
+| [worktree](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-worktree.yaml) | `add`, `remove`, `list`, `root` | `WORKTREE_FETCH_REMOTE`, `WORKTREE_FETCH_BRANCH`, `WORKTREE_BASE_REF`, `WORKTREE_ALLOWED_PREFIXES`, `WORKTREE_ROOT_DEFAULT` |
 | [asdf](https://github.com/nolte/taskfiles/blob/main/src/taskfile-include-asdf.yaml) | `prune` | `ASDF_RESOLVE_DIR`, `ASDF_KEEP_UNPINNED` |
 
 Every task in every module sets `dir: '{{.USER_WORKING_DIR}}'`, so commands run in the consumer project's working directory, never in this repository.
@@ -63,7 +63,7 @@ includes:
 * For `mkdocs:*`, a Python virtual environment at `~/.venvs/docs`, or any other path passed as `PYTHON_VENV_DIR_DOCS` (see [Per-module overrides](#per-module-overrides)).
 * For `pre-commit:*`, a Python virtual environment at `~/.venvs/development`.
 * For `kind:*` and `k8s:*`, the underlying `kind`, `kubectl`, and `helm` binaries on the `PATH`.
-* For `worktree:*`, a `git` repository with the remote named by the module's `WORKTREE_FETCH_REMOTE` setting (default `origin`); optionally set `NOLTE_WORKTREE_ROOT` to choose where worktrees land (defaults to `~/repos/.worktrees`).
+* For `worktree:*`, a `git` repository with the remote named by `WORKTREE_FETCH_REMOTE` (default `origin`, see [Per-module overrides](#per-module-overrides)); optionally set `NOLTE_WORKTREE_ROOT` to choose where worktrees land (defaults to `~/repos/.worktrees`).
 * For `asdf:*`, the [asdf](https://asdf-vm.com/) CLI on the `PATH` (written against asdf `v0.19`) with a populated `~/.tool-versions`.
 
 The [nolte/workstation](https://github.com/nolte/workstation) playbook provisions both Python virtual environments. When a venv is missing, the affected task fails the first time it runs—provision it before invoking the task.
@@ -94,9 +94,9 @@ includes:
 
 Pass the virtual environment as an absolute path. Every task runs in the directory you invoke `task` from, so a relative value such as `.venv` resolves only from the repository root and fails from any subdirectory. Build the path from `{{.ROOT_DIR}}`, not from `{{.TASKFILE_DIR}}`: in a remote include `{{.TASKFILE_DIR}}` is empty, and the value collapses to `/.venv`.
 
-An override takes effect only where the module declares the variable as `'{{.NAME | default "…"}}'`. A module that declares a plain literal instead wins over the value you pass and drops the override without a word. **Today `mkdocs` alone uses that form.** The `kind`, `k8s`, `pre-commit`, `worktree`, and `asdf` modules still declare plain literals, so an override you pass them changes nothing. Treat their variables as read-only defaults until a later change converts them.
+An override takes effect only where the module declares the variable as `'{{.NAME | default "…"}}'`. A module that declares a plain literal instead wins over the value you pass and drops the override without a word. **Today the `mkdocs` and `worktree` modules use that form.** The `kind`, `k8s`, `pre-commit`, and `asdf` modules still declare plain literals, so an override you pass them changes nothing. Treat their variables as read-only defaults until a later change converts them.
 
-An exported environment variable of the same name also reaches these defaults. A `MKDOCS_PORT` set in a CI environment therefore moves the serve port, even when no consumer file mentions it.
+An exported environment variable of the same name also reaches these defaults. A `MKDOCS_PORT` set in a CI environment therefore moves the serve port, even when no consumer file mentions it. The same holds for the five `WORKTREE_*` variables: an exported `WORKTREE_FETCH_REMOTE` changes the remote that `worktree:add` fetches. A value passed at the `includes:` site wins over the environment.
 
 The rendered [module pages](https://nolte.github.io/taskfiles/) document every task, every variable, and a copy-paste example per module.
 <!--usage-end-->
