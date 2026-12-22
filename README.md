@@ -68,6 +68,18 @@ includes:
 
 The [nolte/workstation](https://github.com/nolte/workstation) playbook provisions both Python virtual environments. When a venv is missing, the affected task fails the first time it runs—provision it before invoking the task.
 
+### Trust for remote includes
+
+Task asks for confirmation before it loads a remote Taskfile it hasn't seen from the current directory, and stores the answer in that directory's `.task/` folder. Without a terminal to answer on, and in every new checkout or `git worktree`, the run stops with `task: Taskfile "…" not trusted by user` before any task starts. Commit a `.taskrc.yml` next to the consumer Taskfile so the trust travels with the repository:
+
+```yaml
+remote:
+  trusted-hosts:
+    - raw.githubusercontent.com
+```
+
+The `TASK_REMOTE_TRUSTED_HOSTS` environment variable and the `--trusted-hosts` flag do the same for one shell or one call, and `task --yes <task>` accepts the prompt once for the current directory. Task doesn't read a variable named `TASK_TRUSTED_HOSTS`.
+
 ### Pin strategy
 
 The preceding example pins to `main`, which is convenient for local experimentation but exposes consumers to drift. For repeatable behaviour, pin every include to a released tag instead:

@@ -28,6 +28,10 @@ die modulübergreifend gelten.
   das die Variable `WORKTREE_FETCH_REMOTE` benennt (Default
   `origin`) — `<repo>` wird aus der URL dieses Remotes abgeleitet, nie aus
   dem Arbeitsverzeichnis geraten.
+- Wenn das Modul als Remote-Include eingebunden ist: eine `.taskrc.yml` im
+  Konsumenten-Repository, die dem Host vertraut, damit Task das Modul auch
+  in einem frisch angelegten Worktree lädt. Die Datei und die Alternativen
+  stehen unter [Fehlerbehebung](#fehlerbehebung).
 - Optional die Umgebungsvariable `NOLTE_WORKTREE_ROOT`, um festzulegen, wo
   Worktrees landen. Sie gewinnt zur Laufzeit gegen die Variable
   `WORKTREE_ROOT_DEFAULT`; beide haben den Default `~/repos/.worktrees`.
@@ -190,6 +194,29 @@ task worktree:remove -- ci
 - **Der Worktree landete am falschen Ort.** Der Root ist
   `NOLTE_WORKTREE_ROOT`, falls gesetzt, sonst `WORKTREE_ROOT_DEFAULT`. Mit
   `task worktree:root` den aufgelösten Wert der aktuellen Maschine anzeigen.
+- **`task: Taskfile "<url>" not trusted by user` in einem neuen Worktree.**
+  Diese Meldung gibt Task selbst aus, während es das Konsumenten-Taskfile
+  lädt, also bevor ein Task dieses Moduls läuft; das Modul kann sie weder
+  melden noch beheben. Task speichert die Antwort auf seine
+  Vertrauensabfrage pro Verzeichnis, im dortigen Ordner `.task/`. Ein von
+  `add` gerade angelegter Worktree ist ein neues Verzeichnis und erbt keine
+  Antwort, deshalb bricht dort jeder `task`-Aufruf ab, wenn kein Terminal
+  zum Bestätigen angeschlossen ist. Eine `.taskrc.yml` neben dem
+  Konsumenten-Taskfile committen; jeder Worktree checkt sie dann mit dem
+  Branch aus:
+
+    ```yaml
+    remote:
+      trusted-hosts:
+        - raw.githubusercontent.com
+    ```
+
+    Für eine Shell `TASK_REMOTE_TRUSTED_HOSTS=raw.githubusercontent.com`
+    exportieren, für einen einzelnen Aufruf
+    `--trusted-hosts raw.githubusercontent.com` übergeben. Ein einmaliges
+    `task --yes <task>` im Worktree bestätigt die Abfrage für dieses
+    Verzeichnis. Eine Variable namens `TASK_TRUSTED_HOSTS` liest Task nicht.
+    Gemessen mit go-task 3.52.0 und 3.55.0.
 - **`✖ No remote '<name>' to derive <repo> from (WORKTREE_FETCH_REMOTE).`**
   `add` und `remove` leiten `<repo>` aus dem Remote ab, das
   `WORKTREE_FETCH_REMOTE` benennt (Default `origin`), und brechen vor jedem
