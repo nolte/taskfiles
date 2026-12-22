@@ -81,6 +81,14 @@ the workstation playbook isn't in use.
   `.github/workflows/`, since Renovate bumps it without touching this page).
   Bump every workflow reference together when updating the pin, and keep the
   digest form; a bare tag can be moved onto different code.
+- `develop` requires two checks: `static / Static CI Tests` (pre-commit) and
+  `task test`. Both run on the `pull_request` event, so a pull request from a
+  fork reports them as well. A branch without a pull request gets no run, so
+  open a draft pull request to see the checks.
+- On a pull request from a fork, the workflow token has read access only. The `security`
+  job still scans but doesn't upload its findings to the Security tab. The
+  workflow skips the `chain-bench` job there, because that job audits
+  repository settings and not the diff.
 - Merges are squash-only and automerge once checks pass. Renovate-driven
   dependency bumps follow the same path.
 - Prose changes have to pass Vale (Microsoft + RedHat plus the

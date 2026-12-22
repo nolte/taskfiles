@@ -1,6 +1,43 @@
-on:
-  push:
+# The required check on develop is the context `static / Static CI Tests`: the
+# job id `static` below plus the job name `Static CI Tests` inside the
+# reusable. The workflow name is not part of it. Renaming the job id changes
+# the context, and .github/settings.yml then waits for a check that never
+# reports.
 
+# `pull_request` rather than a bare `push`, so a pull request from a fork
+# reports the required check too: a push to a fork never triggers a workflow in
+# this repository, so the context never appeared on the fork's head commit and
+# the pull request could not become mergeable (nolte/taskfiles#56). `push` is
+# limited to develop, so a branch of this repository with an open pull request
+# is not checked twice. A branch pushed without a pull request, a tag, and the
+# presentation branch `main` get no run.
+#
+# Never `pull_request_target`: it would run the fork's pre-commit configuration
+# and hook code with this repository's write token and secrets.
+on:
+  pull_request:
+  push:
+    branches: [develop]
+
+# Least-privilege default, per nolte/claude-shared:spec/project/github-actions-best-practices/ §B.
+# The security job widens it for itself.
+permissions:
+  contents: read
+
+# Pull requests supersede their own stale runs; every push to develop gets a
+# group of its own (run_id), so no post-merge verdict is ever cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+# On a pull request from a fork the token is capped at read and no repository
+# secret is passed. What each job does there:
+#   - static: runs. The reusable asks for `contents: read` only and takes no
+#     secret from this caller.
+#   - security: runs. The reusable skips its SARIF upload on a fork pull
+#     request, so the scan completes but its findings don't reach the Security
+#     tab. The scan sets no exit code, so findings never fail the job.
+#   - chain-bench: skipped, see the job.
 jobs:
   static:
     uses: nolte/gh-plumbing/.github/workflows/reusable-pre-commit.yaml@e8f19ca0dcab1b259c645cc18895efe5c2f51495 # v3.0.0
@@ -13,6 +50,13 @@ jobs:
       actions: read # only required for a private repository by github/codeql-action/upload-sarif to get the Action run status
 
   chain-bench:
+    # Skipped on a pull request from a fork. Chain-bench audits the settings of
+    # this repository through the API and never reads the pull request's diff,
+    # so a fork run could only repeat the verdict of develop. Same-repository
+    # pull requests keep the run they had as branch pushes.
+    if: >-
+      github.event_name != 'pull_request' ||
+      github.event.pull_request.head.repo.full_name == github.repository
     uses: nolte/gh-plumbing/.github/workflows/reusable-chain-bench.yaml@e8f19ca0dcab1b259c645cc18895efe5c2f51495 # v3.0.0
     secrets:
       token: ${{ secrets.GITHUB_TOKEN }}
