@@ -140,7 +140,7 @@ task worktree:remove -- ci
     - `must not contain whitespace`: the quoted branch name holds a blank
       or a tab (for example `"feat/parser fix"`). Join the words with a
       dash, such as `feat/parser-fix`.
-    - `is not a valid git branch name`: the name breaks git's ref-name
+    - `is not a valid git branch name`: the name breaks the ref-name
       rules (`git check-ref-format`), for example `feat/x~1`,
       `feat/x.lock`, `feat/x:y`, `feat/a..b` or a trailing slash as in
       `feat/x/`. `add` stops before the fetch. Drop the offending
