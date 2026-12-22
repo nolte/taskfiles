@@ -26,6 +26,10 @@ apply across every module.
   by the `WORKTREE_FETCH_REMOTE` variable (default `origin`). The
   module derives `<repo>` from that remote's URL, never from the current
   working directory.
+- When you wire the module as a remote include: a `.taskrc.yml` in the
+  consumer repository that trusts the host, so Task loads the module in a
+  freshly added worktree too. See
+  [Troubleshooting](#troubleshooting) for the file and the alternatives.
 - Optionally, the `NOLTE_WORKTREE_ROOT` environment variable to choose where
   worktrees land. It wins over the `WORKTREE_ROOT_DEFAULT` variable at
   runtime; both default to `~/repos/.worktrees`.
@@ -182,6 +186,26 @@ task worktree:remove -- ci
 - **The worktree landed in the wrong place.** The root is
   `NOLTE_WORKTREE_ROOT` if set, otherwise `WORKTREE_ROOT_DEFAULT`. Run
   `task worktree:root` to see the resolved value for the current machine.
+- **`task: Taskfile "<url>" not trusted by user`, in a new worktree.** Task
+  itself prints this message while it loads the consumer Taskfile, before
+  any task of this module runs, so the module can't report or repair it. Task
+  stores the answer to its trust prompt per directory, in that directory's
+  `.task/` folder. A worktree that `add` just created is a new directory and
+  inherits no answer, so every `task` call there stops when no terminal is
+  attached to confirm on. Commit a `.taskrc.yml` next to the consumer
+  Taskfile; every worktree then checks it out with the branch:
+
+    ```yaml
+    remote:
+      trusted-hosts:
+        - raw.githubusercontent.com
+    ```
+
+    For one shell, export `TASK_REMOTE_TRUSTED_HOSTS=raw.githubusercontent.com`;
+    for one call, pass `--trusted-hosts raw.githubusercontent.com`. Running
+    `task --yes <task>` once in the worktree accepts the prompt for that
+    directory. Task doesn't read a variable named `TASK_TRUSTED_HOSTS`.
+    Measured with go-task 3.52.0 and 3.55.0.
 - **`✖ No remote '<name>' to derive <repo> from (WORKTREE_FETCH_REMOTE).`**
   `add` and `remove` derive `<repo>` from the remote named by
   `WORKTREE_FETCH_REMOTE` (default `origin`) and stop before any fetch or
