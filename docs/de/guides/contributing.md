@@ -89,6 +89,14 @@ nicht genutzt wird.
   anzufassen). Bei einem Pin-Bump alle Workflow-Referenzen gemeinsam
   aktualisieren und die Digest-Form beibehalten — ein blankes Tag lässt sich
   auf anderen Code umbiegen.
+- `develop` verlangt zwei Checks: `static / Static CI Tests` (pre-commit) und
+  `task test`. Beide laufen auf dem `pull_request`-Event, sodass auch ein Pull
+  Request aus einem Fork sie meldet. Ein Branch ohne Pull Request bekommt keinen
+  Lauf, ein Draft-Pull-Request macht die Checks sichtbar.
+- Bei einem Pull Request aus einem Fork ist das Workflow-Token nur lesend. Der
+  Job `security` scannt weiterhin, lädt seine Findings aber nicht in den
+  Security-Tab hoch. Den Job `chain-bench` überspringt der Workflow dort, weil
+  er die Repository-Einstellungen prüft und nicht den Diff.
 - Merges sind ausschließlich Squash und durchlaufen Automerge, sobald die
   Checks grün sind. Renovate-getriebene Dependency-Bumps gehen denselben
   Weg.

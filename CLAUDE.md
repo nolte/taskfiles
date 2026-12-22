@@ -38,4 +38,6 @@ pre-commit run --all-files
 
 All workflows in `.github/workflows/` delegate to reusable workflows in `nolte/gh-plumbing` (pre-commit, trivy, chain-bench, mkdocs publish, release-drafter). Every `uses:` reference is pinned to a full-length commit digest with the released version as a trailing comment — currently the `v2.0.0` line. Read the digest itself from `.github/workflows/`, never from prose: Renovate runs with `pinDigests: true` and bumps the digest without touching documentation. Never replace a digest pin with a bare tag; bump all workflow references together.
 
+The required checks on `develop` are `static / Static CI Tests` (job `static` in `build-static-tests.yaml`) and `task test` (`ci.yml`). Both workflows trigger on `pull_request` plus `push` to `develop`, so fork pull requests report them and a branch without a pull request gets no run. Keep the job id `static` in `build-static-tests.yaml`: the check context is that id plus the job name inside the reusable, and `.github/settings.yml` names it literally. Never switch these workflows to `pull_request_target`.
+
 Prose in Markdown is linted with Vale using the config in `.vale.ini` (Microsoft + RedHat + nolte custom styles).
