@@ -2,19 +2,55 @@
 
 version: '3'
 
+# Every variable below is written as `{{.NAME | default "<fallback>"}}` rather
+# than as a plain literal. A plain literal in an included Taskfile's own `vars:`
+# block always wins over a value the consumer passes at the `includes:` site, so
+# the module contract "consumers can override without forking" only holds for
+# variables written in this form.
+#
+# Override a variable from the consumer's Taskfile:
+#
+#   includes:
+#     worktree:
+#       taskfile: "{{.TASK_COLLECTION_BASE}}/taskfile-include-worktree.yaml"
+#       vars:
+#         WORKTREE_FETCH_BRANCH: main
+#
+# Each variable states its own literal default and is never derived from
+# another variable in this block (see CLAUDE.md, "Module conventions"). That is
+# why WORKTREE_BASE_REF defaults to the empty string: the tasks resolve an
+# empty value to <WORKTREE_FETCH_REMOTE>/<WORKTREE_FETCH_BRANCH> in the shell.
+#
+# An exported environment variable of the same name also reaches these
+# defaults, so a `WORKTREE_FETCH_BRANCH` set in the calling environment moves
+# the branch that is fetched. A value passed at the `includes:` site wins over
+# the environment.
+#
+# Because these values can come from the environment, no task interpolates
+# them into its script. Each task hands them over through its own `env:` block
+# under a TASKFILES_WT_* name and the script reads them as "$TASKFILES_WT_…",
+# so a value is always data and never shell code: `$(…)`, backticks, quotes
+# and newlines in a value are not evaluated. Keep it that way when adding a
+# variable; never write "{{.WORKTREE_…}}" inside `cmds:`.
 vars:
   # Per-machine root that holds every worktree. The NOLTE_WORKTREE_ROOT
   # environment variable wins at runtime; this var is only the fallback so
   # consumers that never set the env var still land in a predictable place.
-  WORKTREE_ROOT_DEFAULT: "$HOME/repos/.worktrees"
-  # Base ref new branches are cut from. Fetched before the worktree is added,
-  # so it always starts from the remote tip regardless of the local checkout.
-  WORKTREE_BASE_REF: "origin/develop"
-  WORKTREE_FETCH_REMOTE: "origin"
-  WORKTREE_FETCH_BRANCH: "develop"
+  # A leading ~ is expanded by the tasks; no other shell syntax is.
+  WORKTREE_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT | default "~/repos/.worktrees"}}'
+  # Remote and branch fetched before the worktree is added, so the new branch
+  # always starts from the remote tip regardless of the local checkout. <repo>
+  # is derived from the URL of the same remote.
+  WORKTREE_FETCH_REMOTE: '{{.WORKTREE_FETCH_REMOTE | default "origin"}}'
+  WORKTREE_FETCH_BRANCH: '{{.WORKTREE_FETCH_BRANCH | default "develop"}}'
+  # Ref new branches are cut from. Empty (the default) means "the ref that was
+  # just fetched", <WORKTREE_FETCH_REMOTE>/<WORKTREE_FETCH_BRANCH>, so the
+  # base follows an override of either of those two. Set it only to cut from a
+  # ref other than the fetched one.
+  WORKTREE_BASE_REF: '{{.WORKTREE_BASE_REF | default ""}}'
   # Space-separated branch prefixes accepted by `add` (branching-model rule).
   # The path slug may drop the prefix, but the branch itself must carry one.
-  WORKTREE_ALLOWED_PREFIXES: "feat fix chore docs exp"
+  WORKTREE_ALLOWED_PREFIXES: '{{.WORKTREE_ALLOWED_PREFIXES | default "feat fix chore docs exp"}}'
 
 tasks:
   root:
@@ -23,30 +59,54 @@ tasks:
       NOLTE_WORKTREE_ROOT and falls back to ~/repos/.worktrees.
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
     cmds:
-      - 'echo "${NOLTE_WORKTREE_ROOT:-{{.WORKTREE_ROOT_DEFAULT}}}"'
+      - |
+        root="${NOLTE_WORKTREE_ROOT:-$TASKFILES_WT_ROOT_DEFAULT}"
+        case "$root" in
+          "~") root="$HOME" ;;
+          "~/"*) root="$HOME/${root#\~/}" ;;
+        esac
+        echo "$root"
 
   add:
     desc: |
       Create a parallel working copy (git worktree) under the configurable
       worktree root, always in the same predictable place:
         ${NOLTE_WORKTREE_ROOT:-~/repos/.worktrees}/<repo>/<slug>/
-      The branch is created off {{.WORKTREE_BASE_REF}} with an explicit base
-      ref and seeds a .resume/<slug>/plan.md plan stub (plan-before-work gate).
+      The branch is created off the freshly fetched base ref (WORKTREE_BASE_REF,
+      by default <WORKTREE_FETCH_REMOTE>/<WORKTREE_FETCH_BRANCH>, which is
+      origin/develop unless overridden) and seeds a .resume/<slug>/plan.md
+      plan stub (plan-before-work gate).
       Usage: task worktree:add -- <branch> [slug]
         task worktree:add -- feat/parser-fix
         task worktree:add -- chore/ci-tidy ci
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ALLOWED_PREFIXES: '{{.WORKTREE_ALLOWED_PREFIXES}}'
+      TASKFILES_WT_BASE_REF: '{{.WORKTREE_BASE_REF}}'
+      TASKFILES_WT_FETCH_REMOTE: '{{.WORKTREE_FETCH_REMOTE}}'
+      TASKFILES_WT_FETCH_BRANCH: '{{.WORKTREE_FETCH_BRANCH}}'
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
     cmds:
       - |
         set -euo pipefail
 
-        allowed_prefixes="{{.WORKTREE_ALLOWED_PREFIXES}}"
-        base_ref="{{.WORKTREE_BASE_REF}}"
-        fetch_remote="{{.WORKTREE_FETCH_REMOTE}}"
-        fetch_branch="{{.WORKTREE_FETCH_BRANCH}}"
-        root_default="{{.WORKTREE_ROOT_DEFAULT}}"
+        allowed_prefixes="$TASKFILES_WT_ALLOWED_PREFIXES"
+        base_ref="$TASKFILES_WT_BASE_REF"
+        fetch_remote="$TASKFILES_WT_FETCH_REMOTE"
+        fetch_branch="$TASKFILES_WT_FETCH_BRANCH"
+        root_default="$TASKFILES_WT_ROOT_DEFAULT"
+
+        # An unset WORKTREE_BASE_REF follows the fetch remote and branch, so
+        # the branch is cut from the ref that is fetched below. Resolved here
+        # in the shell: a `default` derived from another variable in the
+        # `vars:` block is ruled out (see the note above that block).
+        if [ -z "$base_ref" ]; then
+          base_ref="${fetch_remote}/${fetch_branch}"
+        fi
 
         set -- {{.CLI_ARGS}}
         branch="${1:-}"
@@ -177,8 +237,8 @@ tasks:
           echo "✖ No remote '${fetch_remote}' to derive <repo> from (WORKTREE_FETCH_REMOTE)." >&2
           echo "  Existing remotes: ${remotes}" >&2
           echo "  Add it, then retry: git remote add ${fetch_remote} <url>" >&2
-          echo "  WORKTREE_FETCH_REMOTE is the module's fixed default today; an" >&2
-          echo "  includes:-site override is not honoured yet (nolte/taskfiles#57)." >&2
+          echo "  Or name an existing remote: set WORKTREE_FETCH_REMOTE in the vars: of" >&2
+          echo "  the includes: entry that wires this module (default: origin)." >&2
           exit 1
         fi
         # The remote exists, so any failure here is unexpected: git's own
@@ -313,12 +373,15 @@ tasks:
       Usage: task worktree:remove -- <slug> [force]
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
+      TASKFILES_WT_FETCH_REMOTE: '{{.WORKTREE_FETCH_REMOTE}}'
     cmds:
       - |
         set -euo pipefail
 
-        root_default="{{.WORKTREE_ROOT_DEFAULT}}"
-        fetch_remote="{{.WORKTREE_FETCH_REMOTE}}"
+        root_default="$TASKFILES_WT_ROOT_DEFAULT"
+        fetch_remote="$TASKFILES_WT_FETCH_REMOTE"
 
         set -- {{.CLI_ARGS}}
         slug="${1:-}"
@@ -369,8 +432,8 @@ tasks:
           echo "✖ No remote '${fetch_remote}' to derive <repo> from (WORKTREE_FETCH_REMOTE)." >&2
           echo "  Existing remotes: ${remotes}" >&2
           echo "  Add it (the remote the worktree was added with), then retry: git remote add ${fetch_remote} <url>" >&2
-          echo "  WORKTREE_FETCH_REMOTE is the module's fixed default today; an" >&2
-          echo "  includes:-site override is not honoured yet (nolte/taskfiles#57)." >&2
+          echo "  Or name an existing remote: set WORKTREE_FETCH_REMOTE in the vars: of" >&2
+          echo "  the includes: entry that wires this module (default: origin)." >&2
           exit 1
         fi
         # The remote exists, so any failure here is unexpected: git's own

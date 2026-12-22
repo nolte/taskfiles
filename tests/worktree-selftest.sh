@@ -11,6 +11,9 @@
 # A second clone whose only remote is `upstream` checks that `add` and
 # `remove` derive <repo> from WORKTREE_FETCH_REMOTE, never from `origin` (#54),
 # and a third clone with rewritten remote URLs checks the URL normalisation.
+# Consumer wrappers that set module variables at the `includes:` site check
+# that every override takes effect, and that the base ref follows the fetch
+# remote and branch unless WORKTREE_BASE_REF is set explicitly (#57).
 #
 # The prefix list is the value Task itself resolves for
 # WORKTREE_ALLOWED_PREFIXES (read from a `--dry --verbose` render of the
@@ -51,12 +54,13 @@ export GIT_TERMINAL_PROMPT=0
 unset NOLTE_WORKTREE_ROOT WORKTREE_ALLOWED_PREFIXES WORKTREE_ROOT_DEFAULT \
   WORKTREE_BASE_REF WORKTREE_FETCH_REMOTE WORKTREE_FETCH_BRANCH
 
-# Source of truth: the value Task resolves for WORKTREE_ALLOWED_PREFIXES. A
-# dry, verbose run renders the templated script without executing it; the
-# rendered `allowed_prefixes="…"` assignment carries the resolved value.
+# Source of truth: the value Task resolves for WORKTREE_ALLOWED_PREFIXES. The
+# module hands its variables to the script through `env:`, so a dry run no
+# longer shows them. `add` names the resolved list when it rejects a branch,
+# so ask it with a prefix no list would carry.
 mkdir -p "$work/probe"
-allowed="$(cd "$work/probe" && task -t "$module" add --dry --verbose -- probe/probe 2>&1 </dev/null |
-  sed -n 's/^\(task: \[[^]]*\] \)\{0,1\}[[:space:]]*allowed_prefixes="\([^"]*\)"[[:space:]]*$/\2/p' |
+allowed="$(cd "$work/probe" && task -t "$module" add -- selftest-no-such-prefix/probe 2>&1 </dev/null |
+  sed -n 's/^.*lacks an allowed prefix (\(.*\))\.$/\1/p' |
   head -n 1)" || true
 if [ -z "${allowed// /}" ]; then
   echo "✖ Could not resolve WORKTREE_ALLOWED_PREFIXES from $module" >&2
@@ -96,8 +100,9 @@ report() { # <status> <case> [detail]
 
 # run_add <root-id> <direct|consumer> [args...]: runs `worktree:add` in the
 # clone with the worktree root $work/roots/<root-id> (reused across calls with
-# the same id). The module under test is $run_module when set, else $module;
-# the checkout it runs in is $run_clone when set, else $work/clone.
+# the same id). The checkout it runs in is $run_clone when set, else
+# $work/clone. `direct` drives the module itself ($run_module when set, else
+# $module); `consumer` drives the Taskfile.yml of that checkout.
 # `task -x` passes the script's own exit status through instead
 # of go-task's generic 201. Sets rc, out, err, root.
 runs=0
@@ -110,7 +115,7 @@ run_add() {
   mkdir -p "$root" "$work/logs"
   set +e
   if [ "$mode" = consumer ]; then
-    (cd "$work/clone" && NOLTE_WORKTREE_ROOT="$root" \
+    (cd "${run_clone:-$work/clone}" && NOLTE_WORKTREE_ROOT="$root" \
       task -x worktree:add -- "$@" >"$log.out" 2>"$log.err" </dev/null)
   else
     (cd "${run_clone:-$work/clone}" && NOLTE_WORKTREE_ROOT="$root" \
@@ -123,8 +128,9 @@ run_add() {
 }
 
 # run_remove <root-id> [args...]: runs `worktree:remove` directly against the
-# module, honouring $run_module and $run_clone like run_add. Sets rc, out,
-# err, root.
+# module, honouring $run_module and $run_clone like run_add; with
+# run_mode=consumer it drives the Taskfile.yml of the checkout instead. Sets
+# rc, out, err, root.
 run_remove() {
   local id="$1"
   shift
@@ -133,8 +139,13 @@ run_remove() {
   local log="$work/logs/$runs"
   mkdir -p "$root" "$work/logs"
   set +e
-  (cd "${run_clone:-$work/clone}" && NOLTE_WORKTREE_ROOT="$root" \
-    task -x -t "${run_module:-$module}" remove -- "$@" >"$log.out" 2>"$log.err" </dev/null)
+  if [ "${run_mode:-direct}" = consumer ]; then
+    (cd "${run_clone:-$work/clone}" && NOLTE_WORKTREE_ROOT="$root" \
+      task -x worktree:remove -- "$@" >"$log.out" 2>"$log.err" </dev/null)
+  else
+    (cd "${run_clone:-$work/clone}" && NOLTE_WORKTREE_ROOT="$root" \
+      task -x -t "${run_module:-$module}" remove -- "$@" >"$log.out" 2>"$log.err" </dev/null)
+  fi
   rc=$?
   set -e
   out="$(cat "$log.out")"
@@ -195,6 +206,41 @@ check_hint() {
     report FAIL "$1" "stderr lacks '$2'${err:+: $err}"
   elif [ "$3" = absent ] && [[ "$err" == *"$2"* ]]; then
     report FAIL "$1" "stderr unexpectedly carries '$2': $err"
+  else
+    report PASS "$1"
+  fi
+}
+
+# write_consumer <clone> [<VAR> <value>]...: writes a consumer Taskfile.yml
+# into <clone> that wires the module in long form and passes each pair as an
+# `includes:`-site override, the way downstream projects tune a module.
+write_consumer() {
+  local dir="$1"
+  shift
+  {
+    printf "version: '3'\n\nincludes:\n  worktree:\n    taskfile: %s\n" "$module"
+    if [ "$#" -gt 0 ]; then
+      printf '    vars:\n'
+      while [ "$#" -ge 2 ]; do
+        printf '      %s: "%s"\n' "$1" "$2"
+        shift 2
+      done
+    fi
+  } >"$dir/Taskfile.yml"
+}
+
+# check_base <case> <clone> <branch> <expected-commit> <slug> <expected-ref>:
+# asserts the last run_add cut <branch> from <expected-commit> and recorded
+# <expected-ref> as the base in the plan stub.
+check_base() {
+  local got plan="$root/${run_repo:-origin}/$5/.resume/$5/plan.md"
+  got="$(git -C "$2" rev-parse --verify --quiet "refs/heads/$3" || true)"
+  if [ "$rc" -ne 0 ]; then
+    report FAIL "$1" "exit $rc${err:+, stderr: $err}"
+  elif [ "$got" != "$4" ]; then
+    report FAIL "$1" "branch $3 is at '${got:-<missing>}', expected $4"
+  elif ! grep -qxF "> - Base: $6" "$plan" 2>/dev/null; then
+    report FAIL "$1" "plan stub lacks 'Base: $6'"
   else
     report PASS "$1"
   fi
@@ -348,33 +394,31 @@ fi
 git clone -q "$work/origin.git" "$work/upstream-repo.git" --bare
 git clone -q "$work/upstream-repo.git" "$work/clone-upstream"
 git -C "$work/clone-upstream" remote rename origin upstream
-up_module="$work/module-upstream.yaml"
-sed -e "s|^\([[:space:]]*WORKTREE_FETCH_REMOTE:\).*|\1 \"upstream\"|" \
-  -e "s|^\([[:space:]]*WORKTREE_BASE_REF:\).*|\1 \"upstream/develop\"|" \
-  "$module" >"$up_module"
-if ! grep -q '^[[:space:]]*WORKTREE_FETCH_REMOTE: "upstream"$' "$up_module" ||
-  ! grep -q '^[[:space:]]*WORKTREE_BASE_REF: "upstream/develop"$' "$up_module"; then
-  report FAIL "fetch remote upstream: setup" "no WORKTREE_FETCH_REMOTE/WORKTREE_BASE_REF line to rewrite in $module"
+# The consumer overrides only WORKTREE_FETCH_REMOTE at the `includes:` site.
+# The clone has no `origin`, so this passes only when the override is honoured
+# and the base ref follows it to `upstream/develop` (#57).
+write_consumer "$work/clone-upstream" WORKTREE_FETCH_REMOTE upstream
+up_branch="${prefixes[0]}/selftest-upstream"
+run_clone="$work/clone-upstream" run_add pos-upstream consumer "$up_branch"
+run_repo=upstream-repo check_created "positive (fetch remote upstream): $up_branch" selftest-upstream
+if [ -e "$root/origin" ]; then
+  report FAIL "positive (fetch remote upstream): not named after origin" "found $root/origin"
 else
-  up_branch="${prefixes[0]}/selftest-upstream"
-  run_clone="$work/clone-upstream" run_module="$up_module" run_repo=upstream-repo \
-    run_add pos-upstream direct "$up_branch"
-  run_repo=upstream-repo check_created "positive (fetch remote upstream): $up_branch" selftest-upstream
-  if [ -e "$root/origin" ]; then
-    report FAIL "positive (fetch remote upstream): not named after origin" "found $root/origin"
-  else
-    report PASS "positive (fetch remote upstream): not named after origin"
-  fi
+  report PASS "positive (fetch remote upstream): not named after origin"
+fi
+run_repo=upstream-repo check_base \
+  "positive (fetch remote upstream): base follows the fetch remote" \
+  "$work/clone-upstream" "$up_branch" "$(git -C "$work/upstream-repo.git" rev-parse develop)" \
+  selftest-upstream upstream/develop
 
-  run_clone="$work/clone-upstream" run_module="$up_module" \
-    run_remove pos-upstream selftest-upstream force
-  if [ "$rc" -ne 0 ]; then
-    report FAIL "positive (fetch remote upstream): remove" "exit $rc${err:+, stderr: $err}"
-  elif [ -e "$root/upstream-repo/selftest-upstream" ]; then
-    report FAIL "positive (fetch remote upstream): remove" "worktree still present"
-  else
-    report PASS "positive (fetch remote upstream): remove"
-  fi
+run_clone="$work/clone-upstream" run_mode=consumer \
+  run_remove pos-upstream selftest-upstream force
+if [ "$rc" -ne 0 ]; then
+  report FAIL "positive (fetch remote upstream): remove" "exit $rc${err:+, stderr: $err}"
+elif [ -e "$root/upstream-repo/selftest-upstream" ]; then
+  report FAIL "positive (fetch remote upstream): remove" "worktree still present"
+else
+  report PASS "positive (fetch remote upstream): remove"
 fi
 
 # Default module (fetch remote `origin`) in the upstream-only clone: <repo>
@@ -387,9 +431,144 @@ check_untouched "negative: add without the fetch remote creates nothing"
 # Actionable hint, and the remotes list carries no trailing blank.
 check_hint "negative: add without the fetch remote names the fix" "git remote add origin <url>" present
 check_hint "negative: add without the fetch remote lists remotes exactly" $'Existing remotes: upstream\n' present
+# The hint points at the includes:-site override, which is honoured now (#57).
+check_hint "negative: add without the fetch remote names the override" "set WORKTREE_FETCH_REMOTE in the vars: of" present
+check_hint "negative: add without the fetch remote drops the stale #57 note" "not honoured yet" absent
 
 run_clone="$work/clone-upstream" run_remove neg-noremote-rm selftest-noremote
 check_rejected "negative: remove without the fetch remote" "$missing_msg" 1
+
+# --- includes:-site overrides take effect (#57) -----------------------------
+# A clone with two remotes: `origin` at the seed commit, and `upstream`
+# pointing at `ahead-repo.git`, whose `develop` is one commit ahead and which
+# also carries a `main` branch one commit further. The three tips differ, so
+# the commit a new branch starts at tells which base ref was used.
+git clone -q "$work/origin.git" "$work/ahead-repo.git" --bare
+git -C "$work/seed" commit -q --allow-empty -m "selftest ahead"
+git -C "$work/seed" push -q "$work/ahead-repo.git" develop
+git -C "$work/seed" commit -q --allow-empty -m "selftest main"
+git -C "$work/seed" push -q "$work/ahead-repo.git" HEAD:refs/heads/main
+git clone -q "$work/origin.git" "$work/clone-ov"
+git -C "$work/clone-ov" remote add upstream "$work/ahead-repo.git"
+ov="$work/clone-ov"
+origin_tip="$(git -C "$work/origin.git" rev-parse develop)"
+ahead_tip="$(git -C "$work/ahead-repo.git" rev-parse develop)"
+main_tip="$(git -C "$work/ahead-repo.git" rev-parse main)"
+p0="${prefixes[0]}"
+
+# No override: the base is the module default, origin/develop.
+write_consumer "$ov"
+run_clone="$ov" run_add ov-default consumer "$p0/selftest-ov-default"
+check_base "override: none, base is origin/develop" \
+  "$ov" "$p0/selftest-ov-default" "$origin_tip" selftest-ov-default origin/develop
+
+# WORKTREE_ALLOWED_PREFIXES: the overriding list replaces the default one.
+write_consumer "$ov" WORKTREE_ALLOWED_PREFIXES "selftestwip"
+run_clone="$ov" run_add ov-prefix consumer selftestwip/selftest-ov-prefix
+check_created "override: WORKTREE_ALLOWED_PREFIXES accepts the new prefix" selftest-ov-prefix
+run_clone="$ov" run_add ov-prefix-neg consumer "$p0/selftest-ov-prefix-neg"
+check_rejected "override: WORKTREE_ALLOWED_PREFIXES drops the default prefixes" \
+  "lacks an allowed prefix (selftestwip)" 1
+check_untouched "override: WORKTREE_ALLOWED_PREFIXES rejection creates nothing"
+# A value passed at the includes: site wins over an exported variable.
+WORKTREE_ALLOWED_PREFIXES="$p0" run_clone="$ov" \
+  run_add ov-prefix-env consumer selftestwip/selftest-ov-prefix-env
+check_created "override: includes: site wins over the environment" selftest-ov-prefix-env
+
+# An exported variable of the same name reaches the default when the consumer
+# passes nothing.
+WORKTREE_ALLOWED_PREFIXES="selftestenv" run_clone="$ov" \
+  run_add ov-env direct selftestenv/selftest-ov-env
+check_created "override: exported WORKTREE_ALLOWED_PREFIXES reaches the default" selftest-ov-env
+
+# A variable's value is data, never shell code. The environment reaches the
+# defaults, so a value that was interpolated into the script would run as a
+# command. Each payload would create the marker file if it were evaluated.
+marker="$work/injected"
+inject_case() { # <case> <variable> <payload> <task> [args…]
+  local case_name="$1" var="$2" payload="$3"
+  shift 3
+  rm -f "$marker"
+  (cd "$ov" && env NOLTE_WORKTREE_ROOT="$work/roots/ov-inject" "$var=$payload" \
+    task -t "$module" "$@" >/dev/null 2>&1 </dev/null) || true
+  if [ -e "$marker" ]; then
+    report FAIL "$case_name" "the payload in $var was executed"
+  else
+    report PASS "$case_name"
+  fi
+}
+inject_case "injection: \$(…) in WORKTREE_FETCH_REMOTE is not run by add" \
+  WORKTREE_FETCH_REMOTE "\$(touch $marker)" add -- "$p0/selftest-inject-a"
+inject_case "injection: \$(…) in WORKTREE_FETCH_REMOTE is not run by remove" \
+  WORKTREE_FETCH_REMOTE "\$(touch $marker)" remove -- selftest-inject-a
+inject_case "injection: backticks in WORKTREE_ALLOWED_PREFIXES are not run" \
+  WORKTREE_ALLOWED_PREFIXES "$p0 \`touch $marker\`" add -- "$p0/selftest-inject-b"
+inject_case "injection: a quote break in WORKTREE_BASE_REF is not run" \
+  WORKTREE_BASE_REF "x\"; touch $marker; echo \"" add -- "$p0/selftest-inject-c"
+inject_case "injection: a newline in WORKTREE_FETCH_BRANCH is not run" \
+  WORKTREE_FETCH_BRANCH "develop
+touch $marker" add -- "$p0/selftest-inject-d"
+inject_case "injection: \$(…) in WORKTREE_ROOT_DEFAULT is not run by root" \
+  WORKTREE_ROOT_DEFAULT "\$(touch $marker)x" root
+
+# WORKTREE_FETCH_REMOTE alone: <repo> and the base ref both follow it, so the
+# branch starts at upstream/develop, never at the stale origin/develop.
+write_consumer "$ov" WORKTREE_FETCH_REMOTE upstream
+run_clone="$ov" run_add ov-remote consumer "$p0/selftest-ov-remote"
+run_repo=ahead-repo check_created "override: WORKTREE_FETCH_REMOTE names <repo>" selftest-ov-remote
+run_repo=ahead-repo check_base "override: WORKTREE_FETCH_REMOTE moves the base ref" \
+  "$ov" "$p0/selftest-ov-remote" "$ahead_tip" selftest-ov-remote upstream/develop
+run_clone="$ov" run_mode=consumer run_remove ov-remote selftest-ov-remote force
+if [ "$rc" -ne 0 ]; then
+  report FAIL "override: WORKTREE_FETCH_REMOTE is honoured by remove" "exit $rc${err:+, stderr: $err}"
+elif [ -e "$root/ahead-repo/selftest-ov-remote" ]; then
+  report FAIL "override: WORKTREE_FETCH_REMOTE is honoured by remove" "worktree still present"
+else
+  report PASS "override: WORKTREE_FETCH_REMOTE is honoured by remove"
+fi
+
+# WORKTREE_FETCH_BRANCH on top: the base ref follows the branch as well.
+write_consumer "$ov" WORKTREE_FETCH_REMOTE upstream WORKTREE_FETCH_BRANCH main
+run_clone="$ov" run_add ov-branch consumer "$p0/selftest-ov-branch"
+run_repo=ahead-repo check_base "override: WORKTREE_FETCH_BRANCH moves the base ref" \
+  "$ov" "$p0/selftest-ov-branch" "$main_tip" selftest-ov-branch upstream/main
+
+# An explicit WORKTREE_BASE_REF wins over the derived one; <repo> still
+# follows the fetch remote.
+write_consumer "$ov" WORKTREE_FETCH_REMOTE upstream WORKTREE_BASE_REF origin/develop
+run_clone="$ov" run_add ov-base consumer "$p0/selftest-ov-base"
+run_repo=ahead-repo check_base "override: explicit WORKTREE_BASE_REF wins" \
+  "$ov" "$p0/selftest-ov-base" "$origin_tip" selftest-ov-base origin/develop
+
+# WORKTREE_ROOT_DEFAULT: the fallback root when NOLTE_WORKTREE_ROOT is unset;
+# the environment variable still wins when set.
+write_consumer "$ov" WORKTREE_ROOT_DEFAULT "$work/roots/ov-root-default"
+got="$(cd "$ov" && task worktree:root 2>/dev/null </dev/null || true)"
+if [ "$got" = "$work/roots/ov-root-default" ]; then
+  report PASS "override: WORKTREE_ROOT_DEFAULT moves the fallback root"
+else
+  report FAIL "override: WORKTREE_ROOT_DEFAULT moves the fallback root" "task worktree:root printed '$got'"
+fi
+got="$(cd "$ov" && NOLTE_WORKTREE_ROOT="$work/roots/ov-root-env" task worktree:root 2>/dev/null </dev/null || true)"
+if [ "$got" = "$work/roots/ov-root-env" ]; then
+  report PASS "override: NOLTE_WORKTREE_ROOT wins over WORKTREE_ROOT_DEFAULT"
+else
+  report FAIL "override: NOLTE_WORKTREE_ROOT wins over WORKTREE_ROOT_DEFAULT" "task worktree:root printed '$got'"
+fi
+
+# A consumer that declares a same-named variable in its root `vars:` must not
+# break the module: every default is a self-contained literal, so nothing
+# renders as nil (the failure mode CLAUDE.md warns about for derived defaults).
+{
+  printf "version: '3'\n\nvars:\n  WORKTREE_FETCH_REMOTE: upstream\n"
+  printf "  WORKTREE_BASE_REF: upstream/develop\n\nincludes:\n  worktree: %s\n" "$module"
+} >"$ov/Taskfile.yml"
+run_clone="$ov" run_add ov-rootvars consumer "$p0/selftest-ov-rootvars"
+if [ "$rc" -eq 0 ] && [ -n "$(ls -A "$root")" ]; then
+  report PASS "override: same-named root vars in the consumer do not break add"
+else
+  report FAIL "override: same-named root vars in the consumer do not break add" "exit $rc${err:+, stderr: $err}"
+fi
 
 # --- <repo> derivation normalises the remote URL ---------------------------
 # A dedicated clone whose `origin` URL is rewritten with `git remote set-url`

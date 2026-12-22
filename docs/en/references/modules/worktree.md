@@ -6,7 +6,7 @@ audience:
   - consumer-ci
 content_mode: reference
 track: developer-docs
-last_updated: 2026-06-26
+last_updated: 2026-12-22
 ---
 
 # worktree
@@ -23,7 +23,7 @@ apply across every module.
 ## Prerequisites
 
 - `git` on the `PATH`, run from inside a repository that has the remote named
-  by the module's `WORKTREE_FETCH_REMOTE` setting (default `origin`). The
+  by the `WORKTREE_FETCH_REMOTE` variable (default `origin`). The
   module derives `<repo>` from that remote's URL, never from the current
   working directory.
 - Optionally, the `NOLTE_WORKTREE_ROOT` environment variable to choose where
@@ -47,7 +47,7 @@ stripped, unless you pass one explicitly).
 
 | Task | Description |
 |------|-------------|
-| `worktree:add -- <branch> [slug]` | Fetch the base ref, create `<branch>` off `{{.WORKTREE_BASE_REF}}` in a new worktree, and seed a `.resume/<slug>/plan.md` plan stub. |
+| `worktree:add -- <branch> [slug]` | Fetch the base ref, create `<branch>` off it in a new worktree, and seed a `.resume/<slug>/plan.md` plan stub. |
 | `worktree:remove -- <slug> [force]` | Remove the worktree for `<slug>`. The branch remains intact. Pass `force` to discard a worktree that still holds uncommitted or untracked work (including the seeded plan stub). |
 | `worktree:list` | Run `git worktree list` for the current repository. |
 | `worktree:root` | Print the resolved worktree root for this machine. |
@@ -55,8 +55,10 @@ stripped, unless you pass one explicitly).
 `worktree:add` validates the branch prefix against
 `WORKTREE_ALLOWED_PREFIXES` (the branching-model rule): the path slug may
 drop the prefix, but the branch itself must carry one. The branch is always
-cut from a freshly fetched `{{.WORKTREE_BASE_REF}}`, so it starts from the
-remote tip regardless of the local checkout's state.
+cut from the freshly fetched base ref, so it starts from the remote tip
+regardless of the local checkout's state. The base ref is
+`<WORKTREE_FETCH_REMOTE>/<WORKTREE_FETCH_BRANCH>`, which resolves to
+`origin/develop` by default, unless `WORKTREE_BASE_REF` names another ref.
 
 The seeded `.resume/<slug>/plan.md` is a plan-before-work gate. Fill it in
 before starting substantive work, so a fresh resumable session started in the
@@ -68,11 +70,28 @@ control.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `WORKTREE_BASE_REF` | `origin/develop` | Ref new branches are cut from. |
 | `WORKTREE_FETCH_REMOTE` | `origin` | Remote fetched before the worktree is created; `<repo>` comes from its URL. |
 | `WORKTREE_FETCH_BRANCH` | `develop` | Branch fetched before the worktree is created. |
+| `WORKTREE_BASE_REF` | empty | Ref that `add` cuts new branches from. Empty means `<WORKTREE_FETCH_REMOTE>/<WORKTREE_FETCH_BRANCH>`, which is `origin/develop` with the defaults. |
 | `WORKTREE_ALLOWED_PREFIXES` | `feat fix chore docs exp` | Space-separated branch prefixes accepted by `add`. |
 | `WORKTREE_ROOT_DEFAULT` | `~/repos/.worktrees` | Fallback root when `NOLTE_WORKTREE_ROOT` is unset. |
+
+A value passed in the `vars:` block of the `includes:` entry overrides each of
+these defaults, as the following example shows. Keep in mind:
+
+- **The base ref follows the fetch settings.** Setting only
+  `WORKTREE_FETCH_REMOTE: upstream` fetches `upstream/develop` and cuts the
+  branch from it. Set `WORKTREE_BASE_REF` only to cut from a ref other than
+  the fetched one. An explicit value always wins, and the module doesn't
+  check that it matches the fetched branch.
+- **Exported environment variables reach the defaults.** A variable of the
+  same name in the calling environment, such as an exported
+  `WORKTREE_FETCH_BRANCH`, replaces the default too. A value passed at the
+  `includes:` site wins over the environment. The tasks read every value as
+  plain data: shell syntax in a value, such as `$(…)` or backticks, isn't
+  evaluated. `WORKTREE_ROOT_DEFAULT` expands a leading `~` and nothing else.
+- **Set overrides at the `includes:` site.** A same-named variable in the
+  root `vars:` block of the consumer Taskfile doesn't reach the module.
 
 ## Example
 
@@ -86,9 +105,12 @@ includes:
   worktree:
     taskfile: "{{.TASK_COLLECTION_BASE}}/taskfile-include-worktree.yaml"
     vars:
-      WORKTREE_BASE_REF: "origin/main"
+      WORKTREE_FETCH_BRANCH: "main"
       WORKTREE_ALLOWED_PREFIXES: "feat fix chore"
 ```
+
+With these values `worktree:add` fetches `origin main`, cuts the branch from
+`origin/main`, and accepts only the three listed prefixes.
 
 The `includes:` key is the task namespace, and the consumer chooses it. If
 "worktree" is not the vocabulary you want, mount the same module under a
@@ -130,11 +152,9 @@ task worktree:remove -- ci
       `feat/parser-fix`.
     - `lacks an allowed prefix`: the branch has a prefix, but it isn't
       exactly one of the listed prefixes (for example `wip/parser-fix`, or
-      `fix chore/parser-fix`). Use one of the listed prefixes. Today the list
-      is the module's fixed default: the module declares
-      `WORKTREE_ALLOWED_PREFIXES` as a plain literal, so a value passed at the
-      `includes:` site doesn't change it (see "Per-module overrides" in the
-      repository `README.md`).
+      `fix chore/parser-fix`). Use one of the listed prefixes, or pass your
+      own list as `WORKTREE_ALLOWED_PREFIXES` at the `includes:` site (see
+      [Variables](#variables)). The message prints the list in effect.
     - `has an empty name after`: the branch is a bare prefix with a
       trailing slash (for example `feat/`). Add the name after the slash.
     - `must not contain whitespace`: the quoted branch name holds a blank
@@ -163,13 +183,14 @@ task worktree:remove -- ci
   `NOLTE_WORKTREE_ROOT` if set, otherwise `WORKTREE_ROOT_DEFAULT`. Run
   `task worktree:root` to see the resolved value for the current machine.
 - **`✖ No remote '<name>' to derive <repo> from (WORKTREE_FETCH_REMOTE).`**
-  `add` and `remove` derive `<repo>` from the remote named by the module's
-  `WORKTREE_FETCH_REMOTE` setting (default `origin`) and stop before any
-  fetch or filesystem write when the repository lacks it. The message lists
-  the existing remotes. Add the missing remote (`git remote add <name> <url>`)
-  or run inside a clone that already has it. Today `WORKTREE_FETCH_REMOTE`
-  is the module's fixed default: the module declares it as a plain literal,
-  so a value passed at the `includes:` site doesn't change it (see #57).
+  `add` and `remove` derive `<repo>` from the remote named by
+  `WORKTREE_FETCH_REMOTE` (default `origin`) and stop before any fetch or
+  filesystem write when the repository lacks it. The message lists the
+  existing remotes. Add the missing remote (`git remote add <name> <url>`),
+  run inside a clone that already has it, or name one of the existing
+  remotes by passing `WORKTREE_FETCH_REMOTE` at the `includes:` site (see
+  [Variables](#variables)). The base ref follows that remote, so you don't
+  need a second variable.
 - **`✖ Cannot derive <repo> from URL '<url>' of remote '<name>'.`**
   `<repo>` is the last segment of the remote URL: the module strips any
   trailing `/`, takes the part after the last `/` or `:`, and drops a `.git`
