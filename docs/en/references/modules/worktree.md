@@ -87,7 +87,9 @@ these defaults, as the following example shows. Keep in mind:
 - **Exported environment variables reach the defaults.** A variable of the
   same name in the calling environment, such as an exported
   `WORKTREE_FETCH_BRANCH`, replaces the default too. A value passed at the
-  `includes:` site wins over the environment.
+  `includes:` site wins over the environment. The tasks read every value as
+  plain data: shell syntax in a value, such as `$(…)` or backticks, isn't
+  evaluated. `WORKTREE_ROOT_DEFAULT` expands a leading `~` and nothing else.
 - **Set overrides at the `includes:` site.** A same-named variable in the
   root `vars:` block of the consumer Taskfile doesn't reach the module.
 

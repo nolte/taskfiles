@@ -25,11 +25,19 @@ version: '3'
 # defaults, so a `WORKTREE_FETCH_BRANCH` set in the calling environment moves
 # the branch that is fetched. A value passed at the `includes:` site wins over
 # the environment.
+#
+# Because these values can come from the environment, no task interpolates
+# them into its script. Each task hands them over through its own `env:` block
+# under a TASKFILES_WT_* name and the script reads them as "$TASKFILES_WT_…",
+# so a value is always data and never shell code: `$(…)`, backticks, quotes
+# and newlines in a value are not evaluated. Keep it that way when adding a
+# variable; never write "{{.WORKTREE_…}}" inside `cmds:`.
 vars:
   # Per-machine root that holds every worktree. The NOLTE_WORKTREE_ROOT
   # environment variable wins at runtime; this var is only the fallback so
   # consumers that never set the env var still land in a predictable place.
-  WORKTREE_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT | default "$HOME/repos/.worktrees"}}'
+  # A leading ~ is expanded by the tasks; no other shell syntax is.
+  WORKTREE_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT | default "~/repos/.worktrees"}}'
   # Remote and branch fetched before the worktree is added, so the new branch
   # always starts from the remote tip regardless of the local checkout. <repo>
   # is derived from the URL of the same remote.
@@ -51,8 +59,16 @@ tasks:
       NOLTE_WORKTREE_ROOT and falls back to ~/repos/.worktrees.
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
     cmds:
-      - 'echo "${NOLTE_WORKTREE_ROOT:-{{.WORKTREE_ROOT_DEFAULT}}}"'
+      - |
+        root="${NOLTE_WORKTREE_ROOT:-$TASKFILES_WT_ROOT_DEFAULT}"
+        case "$root" in
+          "~") root="$HOME" ;;
+          "~/"*) root="$HOME/${root#\~/}" ;;
+        esac
+        echo "$root"
 
   add:
     desc: |
@@ -68,15 +84,21 @@ tasks:
         task worktree:add -- chore/ci-tidy ci
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ALLOWED_PREFIXES: '{{.WORKTREE_ALLOWED_PREFIXES}}'
+      TASKFILES_WT_BASE_REF: '{{.WORKTREE_BASE_REF}}'
+      TASKFILES_WT_FETCH_REMOTE: '{{.WORKTREE_FETCH_REMOTE}}'
+      TASKFILES_WT_FETCH_BRANCH: '{{.WORKTREE_FETCH_BRANCH}}'
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
     cmds:
       - |
         set -euo pipefail
 
-        allowed_prefixes="{{.WORKTREE_ALLOWED_PREFIXES}}"
-        base_ref="{{.WORKTREE_BASE_REF}}"
-        fetch_remote="{{.WORKTREE_FETCH_REMOTE}}"
-        fetch_branch="{{.WORKTREE_FETCH_BRANCH}}"
-        root_default="{{.WORKTREE_ROOT_DEFAULT}}"
+        allowed_prefixes="$TASKFILES_WT_ALLOWED_PREFIXES"
+        base_ref="$TASKFILES_WT_BASE_REF"
+        fetch_remote="$TASKFILES_WT_FETCH_REMOTE"
+        fetch_branch="$TASKFILES_WT_FETCH_BRANCH"
+        root_default="$TASKFILES_WT_ROOT_DEFAULT"
 
         # An unset WORKTREE_BASE_REF follows the fetch remote and branch, so
         # the branch is cut from the ref that is fetched below. Resolved here
@@ -351,12 +373,15 @@ tasks:
       Usage: task worktree:remove -- <slug> [force]
     dir: '{{.USER_WORKING_DIR}}'
     silent: true
+    env:
+      TASKFILES_WT_ROOT_DEFAULT: '{{.WORKTREE_ROOT_DEFAULT}}'
+      TASKFILES_WT_FETCH_REMOTE: '{{.WORKTREE_FETCH_REMOTE}}'
     cmds:
       - |
         set -euo pipefail
 
-        root_default="{{.WORKTREE_ROOT_DEFAULT}}"
-        fetch_remote="{{.WORKTREE_FETCH_REMOTE}}"
+        root_default="$TASKFILES_WT_ROOT_DEFAULT"
+        fetch_remote="$TASKFILES_WT_FETCH_REMOTE"
 
         set -- {{.CLI_ARGS}}
         slug="${1:-}"

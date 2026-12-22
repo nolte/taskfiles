@@ -90,7 +90,10 @@ Defaults, wie das folgende Beispiel zeigt. Dabei gilt:
 - **Exportierte Umgebungsvariablen erreichen die Defaults.** Eine
   gleichnamige Variable in der aufrufenden Umgebung, etwa ein exportiertes
   `WORKTREE_FETCH_BRANCH`, ersetzt den Default ebenfalls. Ein am
-  `includes:`-Eintrag übergebener Wert gewinnt gegen die Umgebung.
+  `includes:`-Eintrag übergebener Wert gewinnt gegen die Umgebung. Die Tasks
+  lesen jeden Wert als reine Daten: Shell-Syntax in einem Wert, etwa `$(…)`
+  oder Backticks, wird nicht ausgewertet. `WORKTREE_ROOT_DEFAULT` expandiert
+  ein führendes `~` und sonst nichts.
 - **Overrides am `includes:`-Eintrag setzen.** Eine gleichnamige Variable im
   Root-`vars:`-Block des Konsumenten-Taskfiles erreicht das Modul nicht.
 

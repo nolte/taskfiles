@@ -54,12 +54,13 @@ export GIT_TERMINAL_PROMPT=0
 unset NOLTE_WORKTREE_ROOT WORKTREE_ALLOWED_PREFIXES WORKTREE_ROOT_DEFAULT \
   WORKTREE_BASE_REF WORKTREE_FETCH_REMOTE WORKTREE_FETCH_BRANCH
 
-# Source of truth: the value Task resolves for WORKTREE_ALLOWED_PREFIXES. A
-# dry, verbose run renders the templated script without executing it; the
-# rendered `allowed_prefixes="…"` assignment carries the resolved value.
+# Source of truth: the value Task resolves for WORKTREE_ALLOWED_PREFIXES. The
+# module hands its variables to the script through `env:`, so a dry run no
+# longer shows them. `add` names the resolved list when it rejects a branch,
+# so ask it with a prefix no list would carry.
 mkdir -p "$work/probe"
-allowed="$(cd "$work/probe" && task -t "$module" add --dry --verbose -- probe/probe 2>&1 </dev/null |
-  sed -n 's/^\(task: \[[^]]*\] \)\{0,1\}[[:space:]]*allowed_prefixes="\([^"]*\)"[[:space:]]*$/\2/p' |
+allowed="$(cd "$work/probe" && task -t "$module" add -- selftest-no-such-prefix/probe 2>&1 </dev/null |
+  sed -n 's/^.*lacks an allowed prefix (\(.*\))\.$/\1/p' |
   head -n 1)" || true
 if [ -z "${allowed// /}" ]; then
   echo "✖ Could not resolve WORKTREE_ALLOWED_PREFIXES from $module" >&2
@@ -479,6 +480,36 @@ check_created "override: includes: site wins over the environment" selftest-ov-p
 WORKTREE_ALLOWED_PREFIXES="selftestenv" run_clone="$ov" \
   run_add ov-env direct selftestenv/selftest-ov-env
 check_created "override: exported WORKTREE_ALLOWED_PREFIXES reaches the default" selftest-ov-env
+
+# A variable's value is data, never shell code. The environment reaches the
+# defaults, so a value that was interpolated into the script would run as a
+# command. Each payload would create the marker file if it were evaluated.
+marker="$work/injected"
+inject_case() { # <case> <variable> <payload> <task> [args…]
+  local case_name="$1" var="$2" payload="$3"
+  shift 3
+  rm -f "$marker"
+  (cd "$ov" && env NOLTE_WORKTREE_ROOT="$work/roots/ov-inject" "$var=$payload" \
+    task -t "$module" "$@" >/dev/null 2>&1 </dev/null) || true
+  if [ -e "$marker" ]; then
+    report FAIL "$case_name" "the payload in $var was executed"
+  else
+    report PASS "$case_name"
+  fi
+}
+inject_case "injection: \$(…) in WORKTREE_FETCH_REMOTE is not run by add" \
+  WORKTREE_FETCH_REMOTE "\$(touch $marker)" add -- "$p0/selftest-inject-a"
+inject_case "injection: \$(…) in WORKTREE_FETCH_REMOTE is not run by remove" \
+  WORKTREE_FETCH_REMOTE "\$(touch $marker)" remove -- selftest-inject-a
+inject_case "injection: backticks in WORKTREE_ALLOWED_PREFIXES are not run" \
+  WORKTREE_ALLOWED_PREFIXES "$p0 \`touch $marker\`" add -- "$p0/selftest-inject-b"
+inject_case "injection: a quote break in WORKTREE_BASE_REF is not run" \
+  WORKTREE_BASE_REF "x\"; touch $marker; echo \"" add -- "$p0/selftest-inject-c"
+inject_case "injection: a newline in WORKTREE_FETCH_BRANCH is not run" \
+  WORKTREE_FETCH_BRANCH "develop
+touch $marker" add -- "$p0/selftest-inject-d"
+inject_case "injection: \$(…) in WORKTREE_ROOT_DEFAULT is not run by root" \
+  WORKTREE_ROOT_DEFAULT "\$(touch $marker)x" root
 
 # WORKTREE_FETCH_REMOTE alone: <repo> and the base ref both follow it, so the
 # branch starts at upstream/develop, never at the stale origin/develop.
