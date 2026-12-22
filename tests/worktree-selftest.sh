@@ -299,7 +299,7 @@ check_untouched "negative: slug '.' creates nothing"
 # remove must refuse `.` too, even where <root>/<repo> exists (pos-1 holds a
 # worktree), and leave that worktree in place.
 run_remove pos-1 .
-check_rejected "negative: remove slug '.'" "must be a single path segment" 1
+check_rejected "negative: remove slug '.'" "must be a single kebab-case path segment" 1
 if [ -d "$root/origin/selftest" ]; then
   report PASS "negative: remove slug '.' leaves the existing worktree"
 else

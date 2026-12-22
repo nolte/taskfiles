@@ -331,7 +331,7 @@ tasks:
 
         # Same slug rule as `add`: `.` would resolve to the <repo> directory.
         case "$slug" in
-          */*|*..*|.*|-*) echo "✖ Slug '$slug' must be a single path segment." >&2; exit 1 ;;
+          */*|*..*|.*|-*) echo "✖ Slug '$slug' must be a single kebab-case path segment." >&2; exit 1 ;;
         esac
 
         root="${NOLTE_WORKTREE_ROOT:-$root_default}"
