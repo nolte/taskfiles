@@ -6,7 +6,7 @@ audience:
   - consumer-ci
 content_mode: reference
 track: developer-docs
-last_updated: 2026-08-09
+last_updated: 2026-12-22
 ---
 
 # mkdocs
@@ -41,7 +41,7 @@ that apply across every module.
 | `MKDOCS_PORT` | `8001` | Port for `mkdocs serve`. |
 | `MKDOCS_BUILD_EXTRA_ARGS` | (empty) | Extra arguments appended to `mkdocs build --strict`. |
 | `PYTHON_VENVS_BASEDIR` | `~/.venvs/` | Base directory for the Python virtual environments. |
-| `PYTHON_VENV_DIR_DOCS` | `{{.PYTHON_VENVS_BASEDIR}}/docs` | Full path to the docs virtual environment. |
+| `PYTHON_VENV_DIR_DOCS` | `{{.PYTHON_VENVS_BASEDIR}}/docs` | Full path to the docs virtual environment. Pass an absolute path, for example `"{{.ROOT_DIR}}/.venv"`: the tasks run in the caller's directory, so a relative value resolves only from the repository root. Don't build it from `{{.TASKFILE_DIR}}`, which is empty in a remote include. |
 
 ## Example
 

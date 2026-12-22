@@ -6,7 +6,7 @@ audience:
   - consumer-ci
 content_mode: reference
 track: developer-docs
-last_updated: 2026-08-09
+last_updated: 2026-12-22
 source_language: en
 ---
 
@@ -43,7 +43,7 @@ und Virtual Environments, die modulübergreifend gelten.
 | `MKDOCS_PORT` | `8001` | Port für `mkdocs serve`. |
 | `MKDOCS_BUILD_EXTRA_ARGS` | (leer) | Zusätzliche Argumente, die an `mkdocs build --strict` angehängt werden. |
 | `PYTHON_VENVS_BASEDIR` | `~/.venvs/` | Basisverzeichnis für die Python-Virtual-Environments. |
-| `PYTHON_VENV_DIR_DOCS` | `{{.PYTHON_VENVS_BASEDIR}}/docs` | Vollständiger Pfad zur Docs-Virtual-Environment. |
+| `PYTHON_VENV_DIR_DOCS` | `{{.PYTHON_VENVS_BASEDIR}}/docs` | Vollständiger Pfad zur Docs-Virtual-Environment. Einen absoluten Pfad übergeben, zum Beispiel `"{{.ROOT_DIR}}/.venv"`: Die Tasks laufen im Verzeichnis des Aufrufers, ein relativer Wert löst sich daher nur vom Repository-Root aus auf. Nicht aus `{{.TASKFILE_DIR}}` bilden, das in einem Remote-Include leer ist. |
 
 ## Beispiel
 
