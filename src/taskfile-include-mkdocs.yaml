@@ -14,7 +14,11 @@ version: '3'
 #     mkdocs:
 #       taskfile: "{{.TASK_COLLECTION_BASE}}/taskfile-include-mkdocs.yaml"
 #       vars:
-#         PYTHON_VENV_DIR_DOCS: .venv
+#         # Absolute: the tasks below run in the caller's directory, so a
+#         # relative value resolves against wherever `task` was invoked.
+#         # Use `ROOT_DIR`, not `TASKFILE_DIR`: in a remote include
+#         # `TASKFILE_DIR` is empty and the value collapses to `/.venv`.
+#         PYTHON_VENV_DIR_DOCS: "{{.ROOT_DIR}}/.venv"
 #
 # Each variable states its own literal default and is never derived from
 # another variable in this block. A derived default resolves against a scope

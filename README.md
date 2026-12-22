@@ -89,8 +89,10 @@ includes:
     taskfile: "{{.TASK_COLLECTION_BASE}}/taskfile-include-mkdocs.yaml"
     vars:
       MKDOCS_PORT: 8080
-      PYTHON_VENV_DIR_DOCS: .venv
+      PYTHON_VENV_DIR_DOCS: "{{.ROOT_DIR}}/.venv"
 ```
+
+Pass the virtual environment as an absolute path. Every task runs in the directory you invoke `task` from, so a relative value such as `.venv` resolves only from the repository root and fails from any subdirectory. Build the path from `{{.ROOT_DIR}}`, not from `{{.TASKFILE_DIR}}`: in a remote include `{{.TASKFILE_DIR}}` is empty, and the value collapses to `/.venv`.
 
 An override takes effect only where the module declares the variable as `'{{.NAME | default "…"}}'`. A module that declares a plain literal instead wins over the value you pass and drops the override without a word. **Today `mkdocs` alone uses that form.** The `kind`, `k8s`, `pre-commit`, `worktree`, and `asdf` modules still declare plain literals, so an override you pass them changes nothing. Treat their variables as read-only defaults until a later change converts them.
 
